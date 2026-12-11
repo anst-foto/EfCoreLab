@@ -128,6 +128,7 @@ EfCoreLab/
 ├─ appsettings.json          конфигурация подключения
 ├─ docker-compose.yml
 ├─ global.json               фиксация версии SDK
+├─ Directory.Packages.props  версии NuGet-пакетов (CPM)
 ├─ .gitignore                уже в репозитории
 ├─ .gitattributes            уже в репозитории
 ├─ .editorconfig             уже в репозитории
@@ -287,6 +288,60 @@ dotnet add src/EfCoreLab.Data package Microsoft.Extensions.Configuration.Json --
 dotnet add src/EfCoreLab.Data package Microsoft.Extensions.Configuration.EnvironmentVariables --version 8.0.*
 dotnet add src/EfCoreLab.Console package Microsoft.EntityFrameworkCore.Design --version 8.0.*
 ```
+
+### Шаг 6.7. Централизовать версии пакетов (CPM)
+
+К этому моменту версии заданы в четырёх `.csproj`: `Data`, `Console` и два тестовых проекта. Один и тот же `Microsoft.EntityFrameworkCore.Design` указан дважды, и версии легко рассинхронизировать. CPM (Central Package Management) переносит их в один файл.
+
+Создайте `Directory.Packages.props` в корне решения:
+
+```xml
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="8.0.11" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.11" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Abstractions" Version="8.0.11" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="8.0.11" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="8.0.11" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageVersion Include="xunit" Version="2.9.2" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <PackageVersion Include="Testcontainers.PostgreSql" Version="3.10.0" />
+  </ItemGroup>
+</Project>
+```
+
+Уберите атрибут `Version` из всех `PackageReference`. Например, `src/EfCoreLab.Data/EfCoreLab.Data.csproj`:
+
+```xml
+<ItemGroup>
+  <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+  <PackageReference Include="Microsoft.EntityFrameworkCore.Design" />
+  <PackageReference Include="Microsoft.Extensions.Configuration.Json" />
+  <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" />
+</ItemGroup>
+```
+
+Те же правки — в `EfCoreLab.Console.csproj`, `EfCoreLab.Tests.Unit.csproj`, `EfCoreLab.Tests.Integration.csproj`.
+
+```powershell
+dotnet restore
+dotnet list package
+```
+
+**Ожидаемо:** restore проходит без NU1008, `dotnet list package` показывает версии из `Directory.Packages.props`.
+
+> Версии в props должны совпадать с фактически установленными. Если `dotnet add package ... --version 8.0.*` поставил более новую 8.0.x, перенесите в props именно её — иначе restore выполнит понижение.
+
+Дальнейшие правила:
+
+- `dotnet add package X --version Y` больше не принимается: сначала добавьте `<PackageVersion>`, затем `dotnet add package X` без версии;
+- обновление версии — правка одной строки в `Directory.Packages.props`;
+- пакет, забытый в props, даёт ошибку NU1008 при restore — это защита от версий «по месту».
 
 ---
 
@@ -692,10 +747,10 @@ dotnet ef migrations script --project src/EfCoreLab.Data --startup-project src/E
 ### Шаг 9.1. Добавить ссылку на EF Core в `Domain`
 
 ```powershell
-dotnet add src/EfCoreLab.Domain package Microsoft.EntityFrameworkCore.Abstractions --version 8.0.*
+dotnet add src/EfCoreLab.Domain package Microsoft.EntityFrameworkCore.Abstractions
 ```
 
-Пакет `Abstractions` содержит только атрибуты и интерфейсы метаданных — без провайдера и `DbContext`. Но сам факт ссылки означает: доменный проект знает о существовании EF Core.
+Версия берётся из `Directory.Packages.props` (шаг 6.7): при включённом CPM флаг `--version` не принимается. Пакет `Abstractions` содержит только атрибуты и интерфейсы метаданных — без провайдера и `DbContext`. Но сам факт ссылки означает: доменный проект знает о существовании EF Core.
 
 ### Шаг 9.2. Применить атрибуты
 
@@ -1953,5 +2008,5 @@ dotnet tool install dotnet-ef --version 8.0.*
 - повышение версии — одна строка вместо правки всех проектов;
 - транзитивные зависимости по-прежнему разрешаются NuGet.
 
-В этой лабораторной CPM **не включён**: шаг 6.6 задаёт версии явно, чтобы студент видел, откуда берётся каждая зависимость. Включать его стоит в командном проекте, где проектов больше трёх и версии нужно синхронизировать.
+В этой лабораторной CPM включается шагом 6.7: сначала студент ставит пакеты с явными версиями (шаг 6.6) и видит, откуда берётся каждая зависимость, затем переносит версии в `Directory.Packages.props`. После включения `dotnet add package X --version Y` перестаёт работать — версия задаётся только в props, а шаг 9.1 уже учитывает это правило. В командном проекте CPM окупается на третьем-четвёртом проекте; в одиночном маленьком репозитории достаточно обычных `PackageReference`.
 
